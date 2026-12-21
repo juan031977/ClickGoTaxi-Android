@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ClickGoTaxi</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2EC4E6">
+    <link rel="apple-touch-icon" href="icon-192.png">
+
+    <!-- Firebase SDK (Versión 8.10.1) -->
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-messaging.js"></script>
+
+    <style>
+        :root {
+            --cyan: #2EC4E6;
+            --cyan-dark: #1A9CB8;
+            --yellow: #FFC107;
+            --white: #ffffff;
+            --dark: #0b0b0b;
+            --card: #121a1f;
+            --gray-text: #a8b8c0;
+            --gold: var(--yellow);
+        }
+        body { font-family: 'Arial', sans-serif; background: var(--dark); color: white; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; text-align: center; touch-action: manipulation; }
+        .container { width: 90%; max-width: 400px; padding: 20px 0; }
+        
+        /* TÍTULO RESPONSIVO */
+        h1 { 
+            color: var(--cyan); 
+            font-size: clamp(26px, 7.5vw, 36px); 
+            margin: 0 0 5px 0; 
+            font-weight: 800; 
+            letter-spacing: -1px; 
+            text-shadow: 0px 4px 15px rgba(46, 196, 230, 0.35); 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            white-space: nowrap; 
+        }
+
+        .tagline { color: var(--gray-text); font-size: 14px; margin-top: 0; margin-bottom: 35px; }
+        .role-selector { background: #152028; border: 1px solid #2a3a45; padding: 5px; border-radius: 30px; display: flex; margin-bottom: 30px; position: relative; }
+        .role-btn { flex: 1; padding: 12px 0; border: none; background: transparent; color: var(--gray-text); font-weight: bold; font-size: 15px; cursor: pointer; border-radius: 25px; transition: all 0.3s ease; z-index: 2; }
+        .role-btn.active { color: #0b0b0b; background: var(--cyan); box-shadow: 0 4px 12px rgba(46, 196, 230, 0.35); }
+        .card { background: var(--card); padding: 30px 25px; border-radius: 24px; border: 1px solid #243440; margin-bottom: 20px; box-shadow: 0 15px 35px rgba(0,0,0,0.5); display: none; animation: fadeIn 0.4s ease; }
+        .card.active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        h3 { margin-top: 0; margin-bottom: 20px; color: #fff; font-size: 20px; letter-spacing: 0.5px; }
+        .btn { display: block; padding: 16px; margin-top: 12px; border-radius: 14px; text-decoration: none; font-weight: bold; font-size: 16px; transition: all 0.2s ease; box-sizing: border-box; }
+        .btn-gold { background: var(--yellow); color: #0b0b0b; box-shadow: 0 4px 12px rgba(255, 193, 7, 0.25); }
+        .btn-outline { border: 2px solid var(--cyan); color: var(--cyan); }
+        .btn:active { transform: scale(0.96); }
+        #bannerPromo{display:none;background:#0f1f0f;border:2px solid #28a745;border-radius:14px;padding:12px;margin-bottom:14px;font-size:14px;line-height:1.5;text-align:center}
+        .footer-text { font-size: 11px; color: #333; margin-top: 40px; letter-spacing: 1px; }
+
+        /* ESTILO PARA TU IMAGEN PNG DESDE GITHUB */
+        .taxi-png-icon {
+            width: 36px;
+            height: 48px;
+            object-fit: contain;
+            margin-left: 10px;
+            vertical-align: middle;
+            display: inline-block !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+            filter: drop-shadow(0px 4px 10px rgba(46, 196, 230, 0.55));
+            animation: flotarPng 2.5s infinite alternate ease-in-out;
+        }
+        
+        @keyframes flotarPng { 
+            0% { transform: translateY(0px); } 
+            100% { transform: translateY(-4px); } 
+        }
+
+        /* INTRO CINEMÁTICA */
+        #intro-cine { position: fixed; inset: 0; background: #0b0b0b; z-index: 999999; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.5s ease; }
+        .escena-1 { position: absolute; display: flex; flex-direction: column; align-items: center; animation: desvanecerEscena1 0.5s ease 2s forwards; }
+        .cgt-circulo { width: 110px; height: 110px; border: 3px solid var(--cyan); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 900; color: white; box-shadow: 0 0 24px rgba(46, 196, 230, 0.45); margin-bottom: 15px; letter-spacing: 2px; }
+        .titulo-cgt { color: white; font-size: 26px; font-weight: 800; letter-spacing: 1px; margin: 0; animation: destelloTexto1 1.2s infinite alternate ease-in-out; }
+        .escena-2 { position: absolute; inset: 0; background: linear-gradient(160deg, #2EC4E6 0%, #1A9CB8 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; animation: mostrarEscena2 0.5s ease 2s forwards; }
+        .titulo-linea-1, .titulo-linea-2 { 
+            font-size: 42px; font-weight: 800; font-family: 'Brush Script MT', 'Segoe Script', cursive, sans-serif; 
+            text-transform: uppercase; letter-spacing: 1px; margin: 2px 0; line-height: 1.1; transform: rotate(-15deg);
+            color: #ffffff; animation: destelloScript 1.2s infinite alternate ease-in-out; 
+        }
+        @keyframes destelloTexto1 {
+            0%, 100% { text-shadow: 0 0 8px rgba(255,255,255,0.8), 0 0 20px rgba(46,196,230,0.6); }
+            50% { text-shadow: 0 0 20px rgba(255,255,255,1), 0 0 35px rgba(46,196,230,1), 0 0 50px #2EC4E6; transform: scale(1.02); }
+        }
+        @keyframes destelloScript {
+            0%, 100% { color: #ffffff; text-shadow: 0 0 8px rgba(255,255,255,0.7), 0 0 18px rgba(0,0,0,0.25); transform: rotate(-15deg) scale(1); }
+            50% { color: #FFC107; text-shadow: 0 0 18px rgba(255,255,255,0.95), 0 0 30px rgba(255,193,7,0.7); transform: rotate(-15deg) scale(1.05); }
+        }
+        @keyframes desvanecerEscena1 { to { opacity: 0; visibility: hidden; } }
+        @keyframes mostrarEscena2 { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+    </style>
+</head>
+<body>
+
+<div id="intro-cine">
+    <div class="escena-1">
+        <div class="cgt-circulo">CGT</div>
+        <div class="titulo-cgt">CLICK & GO TAXI</div>
+    </div>
+    <div class="escena-2">
+        <div class="titulo-linea-1">TU TAXI</div>
+        <div class="titulo-linea-2">A UN CLICK</div>
+    </div>
+</div>
+
+<div class="container">
+    <!-- TÍTULO CON TU PNG DESDE GITHUB -->
+    <h1>Click & Go 
+        <img src="https://raw.githubusercontent.com/juan031977/PreetyTaxi/main/taxi-logo.png" alt="Taxi Logo" class="taxi-png-icon">
+    </h1>
+    
+    <p class="tagline">¡Tu transporte en Panamá!</p>
+    <div id="bannerPromo">🎁 <span id="textoPromo"></span></div>
+    
+    <div class="role-selector">
+        <button type="button" id="btn-pasajero" class="role-btn active" onclick="window.switchRole('pasajero')">PASAJERO</button>
+        <button type="button" id="btn-conductor" class="role-btn" onclick="window.switchRole('conductor')">CONDUCTOR</button>
+    </div>
+
+    <div id="card-pasajero" class="card active">
+        <h3>¿A dónde vamos hoy? 👋</h3>
+        <a href="login_pasajero.html" class="btn btn-gold">INGRESAR A PEDIR</a>
+        <a href="registro_pasajero.html" class="btn btn-outline">CREAR CUENTA NUEVA</a>
+    </div>
+    <div id="card-conductor" class="card">
+        <h3>Genera ingresos en tu ruta 💰</h3>
+        <a href="login_conductor.html" class="btn btn-gold">EMPEZAR A TRABAJAR</a>
+        <a href="registro_conductor.html" class="btn btn-outline">POSTULARSE AQUÍ</a>
+    </div>
+    <p class="footer-text">CLICK & GO TAXI APP © 2026</p>
+</div>
+
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyD1c5lxn2ehGS_Wo5Htbkwi0gUcdpauiMg",
+        authDomain: "preetytaxiapp.firebaseapp.com",
+        databaseURL: "https://preetytaxiapp-default-rtdb.firebaseio.com",
+        projectId: "preetytaxiapp",
+        storageBucket: "preetytaxiapp.firebasestorage.app",
+        messagingSenderId: "1083536462057",
+        appId: "1:1083536462057:web:abcdef"
+    };
+
+    if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+    }
+
+
+    // ===== 🎁 PROMO - lee lo que prendes en admin -> promo_activa =====
+    try {
+      const dbPromo = firebase.database();
+      dbPromo.ref('promo_activa').on('value', (snap) => {
+        const p = snap.val(); const banner = document.getElementById('bannerPromo');
+        if (p && p.activa) {
+          banner.style.display = 'block';
+          document.getElementById('textoPromo').textContent = 'PROMO ACTIVA: ' + (p.tipo || '') + ' - ' + (p.mensaje || '') + ' - Descuento B/. ' + Number(p.descuento || 0).toFixed(2);
+        } else { banner.style.display = 'none'; }
+      });
+    } catch(e) {}
+
+    window.switchRole = function(role) {
+        const btnPasajero = document.getElementById('btn-pasajero');
+        const btnConductor = document.getElementById('btn-conductor');
+        const cardPasajero = document.getElementById('card-pasajero');
+        const cardConductor = document.getElementById('card-conductor');
+
+        if(btnPasajero && btnConductor && cardPasajero && cardConductor) {
+            btnPasajero.classList.remove('active');
+            btnConductor.classList.remove('active');
+            cardPasajero.classList.remove('active');
+            cardConductor.classList.remove('active');
+
+            if(role === 'pasajero') {
+                btnPasajero.classList.add('active');
+                cardPasajero.classList.add('active');
+            } else {
+                btnConductor.classList.add('active');
+                cardConductor.classList.add('active');
+            }
+        }
+    };
+
+    setTimeout(() => {
+        const intro = document.getElementById('intro-cine');
+        if(intro) {
+            intro.style.pointerEvents = 'none'; 
+            intro.style.opacity = '0';
+            setTimeout(() => intro.remove(), 500);
+        }
+    }, 4000);
+
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('sw.js').then((registration) => {
+                try {
+                    const messaging = firebase.messaging();
+                    messaging.getToken({
+                        vapidKey: 'BBUHPimNFxcFynE28L8yDonGLzDqi8P7x2L5sKlFPpqoId-_Lkl6WURXgPHH4lTTQVtlpa_WRNO9-Sq4SSxHFn0',
+                        serviceWorkerRegistration: registration
+                    }).catch((err) => {});
+                } catch (e) {}
+            }).catch((error) => {});
+        });
+    }
+</script>
+</body>
+</html>

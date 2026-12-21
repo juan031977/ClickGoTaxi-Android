@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instalar Click & Go Taxi</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#00b7d4">
+<link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#050505;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
+.box{max-width:420px;width:100%}img{width:120px;height:120px;border-radius:24px}
+h1{color:#ffd400;margin:14px 0 4px}.sub{color:#00cfff;font-weight:bold;font-size:20px}
+button,a.btn{display:block;width:100%;padding:18px;margin:16px 0;border:0;border-radius:14px;font-size:20px;font-weight:bold;text-decoration:none;cursor:pointer}
+#instalar{background:#ffd400;color:#000}#ayuda{display:none;background:#1c1c1c;padding:16px;border-radius:14px;line-height:1.5;text-align:left}
+</style></head><body><div class="box">
+<img src="icon-512.png" alt="Click & Go Taxi">
+<h1>CLICK &amp; GO TAXI</h1><div class="sub">TU TAXI A UN CLIC</div>
+<p>Instala la aplicación en tu teléfono para pedir tu taxi rápido.</p>
+<button id="instalar">📲 INSTALAR APLICACIÓN</button>
+<div id="ayuda"><b>Si no se abrió la instalación:</b><br>
+1. Toca los <b>3 puntitos ⋮</b> arriba en Chrome<br>
+2. Toca <b>Instalar aplicación</b> o <b>Agregar a pantalla principal</b><br>
+3. Confirma en <b>Instalar</b></div>
+</div><script>
+let promptInstalar=null;
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstalar=e;});
+document.getElementById('instalar').onclick=async()=>{
+ if(promptInstalar){promptInstalar.prompt();await promptInstalar.userChoice;promptInstalar=null;}
+ else{document.getElementById('ayuda').style.display='block';}
+};
+window.addEventListener('appinstalled',()=>{location.href='index.html';});
+if(window.matchMedia('(display-mode: standalone)').matches){location.href='index.html';}
+</script></body></html>

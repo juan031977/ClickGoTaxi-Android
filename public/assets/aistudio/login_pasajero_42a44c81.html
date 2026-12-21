@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login Pasajero - ClickGoTaxi</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0b0b0b; color: white; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .login-box { position: relative; background: #121a1f; padding: 30px; border-radius: 20px; width: 90%; max-width: 350px; border: 1px solid #2a3a45; text-align: center; }
+        h2 { color: #2EC4E6; }
+        input { width: 100%; padding: 12px; margin: 10px 0; border-radius: 8px; border: 1px solid #2a3a45; background: #152028; color: white; box-sizing: border-box; }
+        button { background: #FFC107; width: 100%; padding: 15px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; color:#0b0b0b; margin-top: 10px; }
+        
+        .btn-volver { position: absolute; top: 15px; left: 15px; background: transparent; color: #aaa; border: none; font-size: 14px; font-weight: bold; cursor: pointer; z-index: 20; width: auto; padding: 0; margin: 0; }
+        .btn-volver:hover { color: white; }
+
+        /* Estilo del Modal (La ventana emergente personalizada) */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 100; justify-content: center; align-items: center; }
+        .modal-content { background: #121a1f; padding: 25px; border-radius: 20px; width: 85%; max-width: 300px; border: 1px solid #2a3a45; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="login-box">
+        <button class="btn-volver" onclick="window.history.back()">⬅ Volver</button>
+        
+        <h2>Entrar Pasajero</h2>
+        <input type="tel" id="tel" placeholder="Número Celular">
+        <input type="password" id="pass" placeholder="Tu Contraseña">
+        <button onclick="login()">INGRESAR</button>
+        <a href="registro_pasajero.html" style="color:#888; display:block; margin-top:15px; text-decoration:none; font-size:13px;">Crear cuenta nueva</a>
+        <a href="editar_datos_pasajero.html" style="color:#2EC4E6; display:block; margin-top:10px; text-decoration:none; font-size:13px;">✏️ Editar mis datos / cambiar número</a>
+        
+        <button onclick="abrirModal()" style="background:transparent; border:none; color:#2EC4E6; font-size:13px; margin-top:10px; padding:5px; cursor:pointer; width:100%;">¿Olvidaste tu contraseña?</button>
+    </div>
+
+    <!-- Modal personalizado (reemplaza al prompt) -->
+    <div id="modalRecuperar" class="modal">
+        <div class="modal-content">
+            <h3 style="color:#2EC4E6; margin-top:0;">Recuperar Clave</h3>
+            <p style="font-size:14px; color:#ccc;">Ingresa tu número de celular registrado:</p>
+            <input type="tel" id="recTel" placeholder="Ej: 50760000000">
+            <input type="email" id="recEmail" placeholder="Correo electrónico">
+            <button onclick="procesarRecuperacion()">ACEPTAR</button>
+            <button onclick="cerrarModal()" style="background:transparent; color:#888; border:1px solid #444; margin-top:10px;">Cancelar</button>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = { 
+            apiKey: "AIzaSyD1c5lxn2ehGS_Wo5Htbkwi0gUcdpauiMg",
+            databaseURL: "https://preetytaxiapp-default-rtdb.firebaseio.com/" 
+        };
+        if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+
+        function login() {
+            const t = document.getElementById('tel').value;
+            const p = document.getElementById('pass').value;
+
+            if(!t || !p) {
+                alert("Por favor completa los campos.");
+                return;
+            }
+
+            let telLimpio = String(t).replace(/\D/g, '');
+        if (telLimpio.length > 8) telLimpio = telLimpio.slice(-8); // +50760001234 -> 60001234, como se guardó en registro
+            firebase.database().ref('pasajeros/' + telLimpio).once('value').then(snap => {
+                const u = snap.val();
+                if (!u || u.password !== p) {
+                    alert("❌ Error: Celular o clave incorrectos.");
+                    return;
+                }
+                const estado = (u.estado || 'activo').toLowerCase();
+                if (estado === 'pendiente') {
+                    alert("⏳ Tu cuenta está EN REVISIÓN.\nEl administrador debe verificar tus fotos y cédula.");
+                    return;
+                }
+                if (estado === 'bloqueado') {
+                    alert("⛔ Tu cuenta ha sido bloqueada.");
+                    return;
+                }
+                localStorage.setItem('userCel', telLimpio);
+                localStorage.setItem('userName', u.nombre || '');
+                localStorage.setItem('telefono_pasajero', telLimpio);
+                localStorage.setItem('nombre_pasajero', u.nombre || '');
+                if (u.foto_pasajero) localStorage.setItem('foto_pasajero', u.foto_pasajero);
+                window.location.href = "pedir_taxi.html";
+            }).catch(error => {
+                console.error(error);
+                alert("Error de conexión");
+            });
+        }
+
+        function abrirModal() { document.getElementById('modalRecuperar').style.display = 'flex'; }
+        function cerrarModal() { document.getElementById('modalRecuperar').style.display = 'none'; }
+
+        function procesarRecuperacion() {
+            const tel = document.getElementById('recTel').value;
+            const email = document.getElementById('recEmail').value;
+
+            if (!tel || !email) {
+                alert("Por favor completa ambos campos.");
+                return;
+            }
+
+            firebase.database().ref('pasajeros/' + tel).once('value').then(snap => {
+                const u = snap.val();
+                if (u && u.email && u.email.toLowerCase() === email.toLowerCase()) {
+                    alert("✅ Tu contraseña es: " + u.password);
+                    cerrarModal();
+                } else {
+                    alert("❌ Datos incorrectos. No coinciden en nuestros registros.");
+                }
+            });
+        }
+    </script>
+</body>
+</html>

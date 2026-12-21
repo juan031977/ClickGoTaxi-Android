@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login Conductor - ClickGoTaxi</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0b0b0b; color: white; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .login-box { position: relative; background: #121a1f; padding: 30px; border-radius: 20px; width: 90%; max-width: 350px; border-top: 5px solid #2EC4E6; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
+        h2 { color: #2EC4E6; }
+        input { width: 100%; padding: 12px; margin: 10px 0; border-radius: 8px; border: none; background: #1a2830; color: white; box-sizing: border-box; font-size: 16px; }
+        button { background: #FFC107; width: 100%; padding: 15px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; color:#0b0b0b; margin-top: 10px; color: #1a1a1a; }
+        .link { color: #888; text-decoration: none; font-size: 13px; margin-top: 15px; display: block; }
+        
+        /* ESTILO DEL BOTÓN DE RETROCESO */
+        .btn-volver { position: absolute; top: 15px; left: 15px; background: transparent; color: #aaa; border: none; font-size: 14px; font-weight: bold; cursor: pointer; z-index: 20; width: auto; padding: 0; margin: 0; }
+        .btn-volver:hover { color: white; }
+    </style>
+</head>
+<body>
+    <div class="login-box">
+        <button class="btn-volver" onclick="window.history.back()">⬅ Volver</button>
+        
+        <h2>Panel de Chofer</h2>
+        <input type="tel" id="tel" placeholder="Número de Celular">
+        <input type="password" id="pass" placeholder="Contraseña">
+        <button onclick="login()">INICIAR TURNO</button>
+        <a href="registro_conductor.html" class="link">¿No tienes cuenta? Postúlate</a>
+    </div>
+
+    <script>
+        const firebaseConfig = { 
+            apiKey: "AIzaSyD1c5lxn2ehGS_Wo5Htbkwi0gUcdpauiMg",
+            databaseURL: "https://preetytaxiapp-default-rtdb.firebaseio.com/" 
+        };
+        if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        function login() {
+            const t = document.getElementById('tel').value.replace(/[^0-9]/g, '');
+            const p = document.getElementById('pass').value;
+
+            if(!t || !p) return alert("Completa los campos");
+
+            // Buscamos al conductor por su teléfono (la clave del nodo)
+            db.ref('conductores/' + t).once('value').then(snap => {
+                const driver = snap.val();
+                
+                // Verificamos si el conductor existe y si la contraseña coincide con 'pass'
+                if(driver && driver.pass === p) {
+                    
+                    const datosParaPanel = {
+                        nombre: driver.nombre || 'Conductor',
+                        telefono: t,
+                        vehiculo: driver.vehiculo || 'Auto',
+                        color: driver.color || 'Sin color',
+                        placa: driver.placa || 'Sin placa',
+                        estado: driver.estado || 'activo',
+                        deuda: driver.deuda || 0
+                    };
+                    
+                    localStorage.setItem('datos_conductor', JSON.stringify(datosParaPanel));
+                    window.location.href = "panel_trabajo.html";
+
+                } else {
+                    alert("❌ Celular o contraseña incorrectos.");
+                }
+            }).catch(error => {
+                console.error("Error al conectar a Firebase:", error);
+                alert("Error de conexión, intenta de nuevo.");
+            });
+        }
+    </script>
+</body>
+</html>

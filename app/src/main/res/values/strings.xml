@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Click &amp; Go Taxi</string>
+    <string name="tagline">¡Tu transporte en Panamá!</string>
+    <string name="role_passenger">PASAJERO</string>
+    <string name="role_driver">CONDUCTOR</string>
+    <string name="passenger_card_title">¿A dónde vamos hoy?</string>
+    <string name="driver_card_title">Genera ingresos en tu ruta</string>
+    <string name="btn_login_passenger">INGRESAR A PEDIR</string>
+    <string name="btn_register_passenger">CREAR CUENTA NUEVA</string>
+    <string name="btn_login_driver">EMPEZAR A TRABAJAR</string>
+    <string name="btn_register_driver">POSTULARSE AQUÍ</string>
+    <string name="btn_back">Volver</string>
+    <string name="footer_copyright">CLICK &amp; GO TAXI APP © 2026</string>
+</resources>

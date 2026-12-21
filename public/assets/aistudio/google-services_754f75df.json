@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "862430101484",
+    "firebase_url": "https://preetytaxiapp-default-rtdb.firebaseio.com",
+    "project_id": "preetytaxiapp",
+    "storage_bucket": "preetytaxiapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:862430101484:android:9957c6b57d35b47d934ac9",
+        "android_client_info": {
+          "package_name": "com.clickgotaxi.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCydRqFVhCJvbMoJM_I9PxVoxlmRPoo1PQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

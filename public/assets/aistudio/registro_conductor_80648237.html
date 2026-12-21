@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Registro Conductor - ClickGoTaxi</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121a1f; color: white; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        .reg-box { background: #152028; padding: 30px; border-radius: 15px; width: 90%; max-width: 400px; border-top: 5px solid #2EC4E6; box-shadow: 0 10px 25px rgba(0,0,0,0.5); text-align: center; position: relative; }
+        h2 { color: #2EC4E6; margin-bottom: 20px; }
+        input { width: 100%; padding: 12px; margin: 8px 0; border: none; border-radius: 8px; box-sizing: border-box; background: #1a2830; color: white; font-size: 16px; }
+        button { width: 100%; padding: 14px; background: #2EC4E6; border: none; border-radius: 8px; color: #1a1a1a; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 15px; }
+
+        /* Flecha de retroceso */
+        .back-btn { 
+            position: absolute; 
+            top: 20px; 
+            left: 20px; 
+            color: #2EC4E6; 
+            text-decoration: none; 
+            font-size: 22px; 
+            font-weight: bold; 
+            line-height: 1;
+            transition: transform 0.2s ease;
+        }
+        .back-btn:active { transform: scale(0.85); }
+    </style>
+</head>
+<body>
+    <div class="reg-box">
+        <!-- BOTÓN DE RETROCESO -->
+        <a href="index.html" class="back-btn">←</a>
+
+        <h2>Registro de Chofer</h2>
+        <input type="text" id="nombre" placeholder="Nombre Completo">
+        <input type="tel" id="celular" placeholder="Celular (8 dígitos)" maxlength="8">
+        <input type="text" id="placa" placeholder="Placa del Vehículo">
+        <input type="password" id="password" placeholder="Crea una Contraseña">
+        <button onclick="registrar()">ENVIAR POSTULACIÓN</button>
+    </div>
+
+<script>
+    const firebaseConfig = { 
+        apiKey: "AIzaSyD1c5lxn2ehGS_Wo5Htbkwi0gUcdpauiMg",
+        databaseURL: "https://preetytaxiapp-default-rtdb.firebaseio.com/" 
+    };
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    function registrar() {
+        const nom = document.getElementById('nombre').value;
+        const cel = document.getElementById('celular').value;
+        const pla = document.getElementById('placa').value;
+        const pas = document.getElementById('password').value;
+
+        if(!nom || !cel || !pla || !pas) {
+            alert("⚠️ Por favor, llena todos los campos.");
+            return;
+        }
+
+        db.ref('conductores/' + cel).set({
+            nombre: nom,
+            celular: cel,
+            placa: pla,
+            pass: pas,
+            estado: "pendiente"
+        }).then(() => {
+            alert("✅ ¡Registro exitoso! Ahora aparecerás en el Admin.");
+            window.location.href = "index.html";
+        }).catch(err => alert("Error de conexión: " + err.message));
+    }
+</script>
+</body>
+</html>
