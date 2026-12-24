@@ -133,6 +133,63 @@ class FirebaseRtdbClient {
         null
     }
 
+    suspend fun fetchDriverUpdateConfig(): DriverUpdateConfig? = try {
+        val obj = getJsonObject("config/versionConductor") ?: return null
+        if (!obj.has("versionCode") || !obj.has("mensaje") || !obj.has("urlDescarga") || !obj.has("soloPrueba")) {
+            return null
+        }
+
+        val versionCode = when (val raw = obj.opt("versionCode")) {
+            is Number -> raw.toInt()
+            is String -> raw.trim().toIntOrNull() ?: return null
+            else -> return null
+        }
+        val mensaje = obj.optString("mensaje", "").trim()
+        val urlDescarga = obj.optString("urlDescarga", "").trim()
+        if (mensaje.isEmpty() || urlDescarga.isEmpty()) return null
+
+        val soloPrueba = when (val raw = obj.opt("soloPrueba")) {
+            is Boolean -> raw
+            is String -> raw.trim().lowercase().let {
+                when (it) {
+                    "true" -> true
+                    "false" -> false
+                    else -> return null
+                }
+            }
+            else -> return null
+        }
+
+        val telefonosPrueba = mutableListOf<String>()
+        val rawPhones = obj.opt("telefonosPrueba")
+        when (rawPhones) {
+            is org.json.JSONArray -> {
+                for (i in 0 until rawPhones.length()) {
+                    val v = rawPhones.opt(i)?.toString()?.trim().orEmpty()
+                    if (v.isNotEmpty() && v != "null") telefonosPrueba.add(v)
+                }
+            }
+            is JSONObject -> {
+                val keys = rawPhones.keys()
+                while (keys.hasNext()) {
+                    val v = rawPhones.opt(keys.next())?.toString()?.trim().orEmpty()
+                    if (v.isNotEmpty() && v != "null") telefonosPrueba.add(v)
+                }
+            }
+        }
+        if (soloPrueba && telefonosPrueba.isEmpty()) return null
+
+        DriverUpdateConfig(
+            versionCode = versionCode,
+            mensaje = mensaje,
+            urlDescarga = urlDescarga,
+            soloPrueba = soloPrueba,
+            telefonosPrueba = telefonosPrueba
+        )
+    } catch (_: Exception) {
+        null
+    }
+
     // ---- PASSENGERS ----
 
     private fun parsePassenger(key: String, o: JSONObject): Passenger = Passenger(
@@ -350,6 +407,28 @@ class FirebaseRtdbClient {
             JSONObject().apply {
                 put("enServicio", online)
                 put("ultimaActividad", System.currentTimeMillis())
+            }
+        )
+    }
+
+    suspend fun setDriverEnServicio(tel: String, enServicio: Boolean) {
+        val clean = tel.filter { it.isDigit() }
+        if (clean.isEmpty()) return
+        patchJson(
+            "conductores/$clean",
+            JSONObject().apply {
+                put("enServicio", enServicio)
+            }
+        )
+    }
+
+    suspend fun writeDriverLastActivity(tel: String, timestampMs: Long = System.currentTimeMillis()) {
+        val clean = tel.filter { it.isDigit() }
+        if (clean.isEmpty()) return
+        patchJson(
+            "conductores/$clean",
+            JSONObject().apply {
+                put("ultimaActividad", timestampMs)
             }
         )
     }

@@ -96,6 +96,14 @@ data class GlobalNotice(
     val texto: String = ""
 )
 
+data class DriverUpdateConfig(
+    val versionCode: Int,
+    val mensaje: String,
+    val urlDescarga: String,
+    val soloPrueba: Boolean,
+    val telefonosPrueba: List<String>
+)
+
 data class PromoBanner(
     val id: String,
     val titulo: String,

@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DailyReport
 import com.example.data.DriverSession
 import com.example.data.FirebaseRtdbClient
@@ -78,6 +79,7 @@ import com.example.data.PassengerVerificationInfo
 import com.example.data.SessionManager
 import com.example.data.TaxiAudioManager
 import com.example.data.Trip
+import com.example.notifications.DriverAvailabilityService
 import com.example.notifications.TripNotificationHelper
 import com.example.ui.components.AvatarImage
 import com.example.ui.components.BrandTopBar
@@ -120,6 +122,9 @@ fun DriverPanelScreen(
     var session by remember { mutableStateOf(initialSession) }
     var adminEstado by remember { mutableStateOf("pendiente") }
     var isOnline by remember { mutableStateOf(sessionManager.isDriverOnlinePreference()) }
+    var driverEnServicio by remember { mutableStateOf(false) }
+    val heartbeatRunning by DriverAvailabilityService.heartbeatRunning.collectAsStateWithLifecycle()
+    val enServicioSynced by DriverAvailabilityService.enServicioSynced.collectAsStateWithLifecycle()
     var todayEarnings by remember { mutableDoubleStateOf(0.0) }
     var blockedPassengers by remember { mutableStateOf<Set<String>>(emptySet()) }
     var globalNotice by remember { mutableStateOf<GlobalNotice?>(null) }
@@ -189,12 +194,16 @@ fun DriverPanelScreen(
                     placa = drv.placa
                 )
                 sessionManager.saveDriverSession(session)
+                driverEnServicio = drv.enServicio
                 if (drv.estado == "activo") {
-                    isOnline = drv.enServicio || sessionManager.isDriverOnlinePreference()
-                    client.updateDriverHeartbeat(session.telefono, isOnline)
+                    val shouldBeOnline = drv.enServicio || sessionManager.isDriverOnlinePreference()
+                    isOnline = shouldBeOnline
+                    if (shouldBeOnline) {
+                        sessionManager.setDriverOnlinePreference(true)
+                        DriverAvailabilityService.start(context, session.telefono)
+                    }
                 } else {
                     isOnline = false
-                    sessionManager.setDriverOnlinePreference(false)
                 }
             }
             historyReports = client.getDriverLast6DaysReports(session.telefono)
@@ -202,16 +211,7 @@ fun DriverPanelScreen(
         }
     }
 
-    // Heartbeat every 30s while online
-    LaunchedEffect(isOnline, adminEstado, session.telefono) {
-        while (isOnline && adminEstado == "activo") {
-            try {
-                client.updateDriverHeartbeat(session.telefono, true)
-            } catch (_: Exception) {
-            }
-            delay(30_000)
-        }
-    }
+    // Heartbeat runs exclusively inside DriverAvailabilityService (foreground service).
 
     // Poll trips & driver state every 3s
     LaunchedEffect(session.telefono, isOnline, adminEstado) {
@@ -220,6 +220,7 @@ fun DriverPanelScreen(
                 val drv = client.getDriver(session.telefono)
                 if (drv != null) {
                     adminEstado = drv.estado
+                    driverEnServicio = drv.enServicio
                     todayEarnings = drv.totalGeneradoHoy
                     blockedPassengers = drv.pasajerosBloqueados
                     if (drv.estado != "activo") isOnline = false
@@ -402,8 +403,41 @@ fun DriverPanelScreen(
                     }
                 }
 
-                // Big Online / Offline Toggle
+                // Visibility indicator & DISPONIBLE / NO DISPONIBLE toggle
                 val restricted = adminEstado != "activo"
+                val hasEnServicioTrue = enServicioSynced || (isOnline && driverEnServicio)
+                val isVisibleToPassengers = !restricted && isOnline && hasEnServicioTrue && heartbeatRunning
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isVisibleToPassengers) SuccessTintBg else DangerTintBg,
+                    border = BorderStroke(1.5.dp, if (isVisibleToPassengers) TaxiGreen else TaxiRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("driver_visibility_indicator")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isVisibleToPassengers) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = if (isVisibleToPassengers) TaxiGreen else TaxiRed
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isVisibleToPassengers) "VISIBLE PARA PASAJEROS" else "NO VISIBLE",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isVisibleToPassengers) TaxiGreen else TaxiRed
+                        )
+                    }
+                }
+
                 Button(
                     onClick = {
                         if (restricted) {
@@ -414,14 +448,15 @@ fun DriverPanelScreen(
                             ).show()
                             return@Button
                         }
-                        val next = !isOnline
-                        isOnline = next
-                        sessionManager.setDriverOnlinePreference(next)
-                        scope.launch {
-                            try {
-                                client.updateDriverHeartbeat(session.telefono, next)
-                            } catch (_: Exception) {
-                            }
+                        if (!isOnline) {
+                            isOnline = true
+                            sessionManager.setDriverOnlinePreference(true)
+                            DriverAvailabilityService.start(context, session.telefono)
+                        } else {
+                            isOnline = false
+                            driverEnServicio = false
+                            sessionManager.setDriverOnlinePreference(false)
+                            DriverAvailabilityService.stop(context, session.telefono)
                         }
                     },
                     modifier = Modifier
@@ -430,30 +465,18 @@ fun DriverPanelScreen(
                         .testTag("driver_toggle_online"),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = when {
-                            restricted -> DangerTintBg
-                            isOnline -> TaxiGreen
-                            else -> ElevatedSurface
-                        },
+                        containerColor = if (isVisibleToPassengers) TaxiGreen else TaxiRed,
                         contentColor = TextPrimary
                     ),
                     border = BorderStroke(
                         1.5.dp,
-                        when {
-                            restricted -> TaxiRed
-                            isOnline -> TaxiGreen
-                            else -> SubtleBorder
-                        }
+                        if (isVisibleToPassengers) TaxiGreen else TaxiRed
                     )
                 ) {
                     Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = when {
-                            restricted -> "CUENTA INACTIVA / PENDIENTE"
-                            isOnline -> "CONECTADO (Toca para Desconectar)"
-                            else -> "DESCONECTADO (Toca para Conectar)"
-                        },
+                        text = if (isOnline && !restricted) "PONERME NO DISPONIBLE" else "PONERME DISPONIBLE",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -500,13 +523,13 @@ fun DriverPanelScreen(
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
                                 contentDescription = null,
-                                tint = if (isOnline) TaxiCyan else TextMuted
+                                tint = if (isVisibleToPassengers) TaxiGreen else TextMuted
                             )
                             Text(
-                                text = if (isOnline) "Estás en línea. Buscando viajes cercanos..."
-                                else "Estás fuera de servicio. Conéctate para recibir viajes.",
+                                text = if (isVisibleToPassengers) "VISIBLE PARA PASAJEROS. Buscando viajes cercanos..."
+                                else "NO VISIBLE. Ponte disponible para recibir viajes.",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (isOnline) TaxiCyan else TextSecondary,
+                                color = if (isVisibleToPassengers) TaxiCyan else TextSecondary,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -662,8 +685,13 @@ fun DriverPanelScreen(
                             color = newSession.color,
                             placa = newSession.placa
                         )
+                        val oldTel = session.telefono
                         session = newSession
                         sessionManager.saveDriverSession(newSession)
+                        if (isOnline && oldTel != newSession.telefono) {
+                            DriverAvailabilityService.stop(context, oldTel)
+                            DriverAvailabilityService.start(context, newSession.telefono)
+                        }
                         showEditDialog = false
                         Toast.makeText(context, "Datos guardados", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
