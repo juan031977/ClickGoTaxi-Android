@@ -88,14 +88,36 @@ class SessionManager(context: Context) {
             .remove("drv_color")
             .remove("drv_placa")
             .remove("drv_en_servicio")
-            .apply()
+            .remove("drv_heartbeat_tel")
+            .commit()
     }
 
     fun setDriverOnlinePreference(online: Boolean) {
-        prefs.edit().putBoolean("drv_en_servicio", online).apply()
+        prefs.edit().putBoolean("drv_en_servicio", online).commit()
     }
 
     fun isDriverOnlinePreference(): Boolean = prefs.getBoolean("drv_en_servicio", false)
+
+    fun setDriverAvailabilityActive(phone: String) {
+        val clean = phone.filter { it.isDigit() }
+        prefs.edit()
+            .putBoolean("drv_en_servicio", true)
+            .putString("drv_heartbeat_tel", clean)
+            .commit()
+    }
+
+    fun getDriverAvailabilityPhone(): String? {
+        val saved = prefs.getString("drv_heartbeat_tel", null)
+        if (!saved.isNullOrBlank()) return saved
+        return prefs.getString("drv_tel", null)?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+    }
+
+    fun clearDriverAvailabilityActive() {
+        prefs.edit()
+            .putBoolean("drv_en_servicio", false)
+            .remove("drv_heartbeat_tel")
+            .commit()
+    }
 
     // ---- Admin ----
     fun saveAdminSession(session: AdminSession) {

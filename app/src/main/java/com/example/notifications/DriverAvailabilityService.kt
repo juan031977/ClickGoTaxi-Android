@@ -1,5 +1,6 @@
 package com.example.notifications
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,9 +9,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -32,6 +36,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicLong
 
 class DriverAvailabilityService : Service() {
@@ -41,6 +46,14 @@ class DriverAvailabilityService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val client = FirebaseRtdbClient()
     private lateinit var sessionManager: SessionManager
+
+    @Volatile
+    private var enServicioSyncedLocal = false
+
+    @Volatile
+    private var lastHeartbeatSuccessElapsedMs = 0L
+
+    private val heartbeatWriteMutex = Mutex()
 
     override fun onCreate() {
         super.onCreate()
@@ -54,6 +67,7 @@ class DriverAvailabilityService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            cancelWakeupAlarm(applicationContext)
             stopHeartbeatLoop()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelfResult(startId)
@@ -61,7 +75,7 @@ class DriverAvailabilityService : Service() {
         }
 
         val rawPhone = intent?.getStringExtra(EXTRA_DRIVER_PHONE)
-            ?: sessionManager.getDriverSession()?.telefono
+            ?: sessionManager.getDriverAvailabilityPhone()
         val cleanPhone = rawPhone?.filter { it.isDigit() }.orEmpty()
 
         val shouldRun = cleanPhone.isNotEmpty() && (
@@ -70,13 +84,32 @@ class DriverAvailabilityService : Service() {
             )
 
         if (!shouldRun) {
+            cancelWakeupAlarm(applicationContext)
             stopHeartbeatLoop()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
 
+        sessionManager.setDriverAvailabilityActive(cleanPhone)
         startAsForeground()
+        acquireWakeLock()
+        scheduleWakeupAlarm(applicationContext, cleanPhone, BACKUP_ALARM_INTERVAL_MS)
+
+        val isTick = intent?.action == ACTION_HEARTBEAT_TICK
+        if (heartbeatJob?.isActive == true && _activeDriverPhone.value == cleanPhone) {
+            if (isTick) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed - lastHeartbeatSuccessElapsedMs >= TICK_STALE_THRESHOLD_MS) {
+                    val gen = stateGeneration.get()
+                    serviceScope.launch {
+                        performHeartbeatWrite(cleanPhone, gen)
+                    }
+                }
+            }
+            return START_STICKY
+        }
+
         startHeartbeatLoop(cleanPhone)
         return START_STICKY
     }
@@ -84,19 +117,38 @@ class DriverAvailabilityService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the foreground service and heartbeat running when the driver exits or swipes the app.
+        // NEVER stop the service or set enServicio = false when the driver exits or swipes the app away.
+        // Schedule a quick alarm restart in case an OEM task killer terminates the process.
+        val sm = SessionManager(applicationContext)
+        if (sm.isDriverOnlinePreference()) {
+            val phone = (_activeDriverPhone.value ?: sm.getDriverAvailabilityPhone())
+                ?.filter { it.isDigit() }.orEmpty()
+            if (phone.isNotEmpty()) {
+                scheduleWakeupAlarm(applicationContext, phone, TASK_REMOVED_RESTART_DELAY_MS)
+            }
+        }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Do not set enServicio = false on OS timeout; only explicit NO DISPONIBLE or logout does that.
+        // Do NOT set enServicio = false on OS timeout; schedule restart if still available.
+        val sm = SessionManager(applicationContext)
+        val phone = (_activeDriverPhone.value ?: sm.getDriverAvailabilityPhone())
+            ?.filter { it.isDigit() }.orEmpty()
         stopHeartbeatLoop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (sm.isDriverOnlinePreference() && phone.isNotEmpty()) {
+            scheduleWakeupAlarm(applicationContext, phone, TASK_REMOVED_RESTART_DELAY_MS)
+        }
         stopSelfResult(startId)
     }
 
     override fun onDestroy() {
-        // Never write enServicio = false here; OS may recreate the service.
+        // Never write enServicio = false here; OS may kill and restart the service.
+        val sm = SessionManager(applicationContext)
+        val phone = (_activeDriverPhone.value ?: sm.getDriverAvailabilityPhone())
+            ?.filter { it.isDigit() }.orEmpty()
+
         heartbeatJob?.cancel()
         heartbeatJob = null
         if (_activeDriverPhone.value != null) {
@@ -106,6 +158,10 @@ class DriverAvailabilityService : Service() {
         releaseWakeLock()
         serviceScope.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+
+        if (sm.isDriverOnlinePreference() && phone.isNotEmpty()) {
+            scheduleWakeupAlarm(applicationContext, phone, DESTROY_RESTART_DELAY_MS)
+        }
         super.onDestroy()
     }
 
@@ -131,14 +187,15 @@ class DriverAvailabilityService : Service() {
             .setContentText("Manteniendo tu visibilidad activa para pasajeros.")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("Click & Go Taxi - Estás disponible")
+                    .bigText("Click & Go Taxi - Estás disponible\nManteniendo tu visibilidad activa para pasajeros.")
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(pendingIntent)
             .build()
 
@@ -151,40 +208,57 @@ class DriverAvailabilityService : Service() {
     }
 
     private fun startHeartbeatLoop(cleanPhone: String) {
-        if (heartbeatJob?.isActive == true && _activeDriverPhone.value == cleanPhone) {
-            return
-        }
-
         heartbeatJob?.cancel()
         val generation = stateGeneration.incrementAndGet()
+        enServicioSyncedLocal = false
+        lastHeartbeatSuccessElapsedMs = 0L
         _activeDriverPhone.value = cleanPhone
         _heartbeatRunning.value = true
-        sessionManager.setDriverOnlinePreference(true)
+        sessionManager.setDriverAvailabilityActive(cleanPhone)
+        acquireWakeLock()
 
         heartbeatJob = serviceScope.launch {
-            var enServicioSynced = false
             while (isActive && stateGeneration.get() == generation) {
-                acquireWakeLockWindow()
-                if (!enServicioSynced) {
-                    try {
-                        firebaseMutex.withLock {
-                            if (stateGeneration.get() == generation) {
-                                client.setDriverEnServicio(cleanPhone, true)
-                                enServicioSynced = true
-                                _enServicioSynced.value = true
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // Brief network error: keep trying on next cycle, never set enServicio = false.
-                    }
-                }
-                if (stateGeneration.get() != generation) break
+                val cycleStartElapsed = SystemClock.elapsedRealtime()
+                acquireWakeLock()
+                performHeartbeatWrite(cleanPhone, generation)
+                scheduleWakeupAlarm(applicationContext, cleanPhone, BACKUP_ALARM_INTERVAL_MS)
+
+                val elapsed = SystemClock.elapsedRealtime() - cycleStartElapsed
+                val waitMs = (HEARTBEAT_INTERVAL_MS - elapsed).coerceAtLeast(MIN_CYCLE_DELAY_MS)
+                delay(waitMs)
+            }
+        }
+    }
+
+    private suspend fun performHeartbeatWrite(cleanPhone: String, generation: Long) {
+        heartbeatWriteMutex.withLock {
+            if (stateGeneration.get() != generation) return@withLock
+
+            if (!enServicioSyncedLocal) {
                 try {
-                    client.writeDriverLastActivity(cleanPhone, System.currentTimeMillis())
+                    firebaseMutex.withLock {
+                        if (stateGeneration.get() == generation) {
+                            withTimeout(NETWORK_CALL_TIMEOUT_MS) {
+                                client.setDriverEnServicio(cleanPhone, true)
+                            }
+                            enServicioSyncedLocal = true
+                            _enServicioSynced.value = true
+                        }
+                    }
                 } catch (_: Exception) {
-                    // Brief network error: retry in 60s without dropping availability.
+                    // Brief network error: keep trying on next cycle, never set enServicio = false.
                 }
-                delay(HEARTBEAT_INTERVAL_MS)
+            }
+
+            if (stateGeneration.get() != generation) return@withLock
+            try {
+                withTimeout(NETWORK_CALL_TIMEOUT_MS) {
+                    client.writeDriverLastActivity(cleanPhone, System.currentTimeMillis())
+                }
+                lastHeartbeatSuccessElapsedMs = SystemClock.elapsedRealtime()
+            } catch (_: Exception) {
+                // Brief network error: retry on next tick without dropping availability.
             }
         }
     }
@@ -192,15 +266,19 @@ class DriverAvailabilityService : Service() {
     private fun stopHeartbeatLoop() {
         heartbeatJob?.cancel()
         heartbeatJob = null
+        enServicioSyncedLocal = false
+        lastHeartbeatSuccessElapsedMs = 0L
         _heartbeatRunning.value = false
         _enServicioSynced.value = false
         _activeDriverPhone.value = null
         releaseWakeLock()
     }
 
-    private fun acquireWakeLockWindow() {
+    private fun acquireWakeLock() {
         try {
-            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire()
+            }
         } catch (_: Exception) {
         }
     }
@@ -215,14 +293,23 @@ class DriverAvailabilityService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "clickgo_disponible_fgs"
+        const val CHANNEL_ID = "clickgo_disponible_fgs_v2"
         const val CHANNEL_NAME = "Disponibilidad de Conductor"
         const val NOTIFICATION_ID = 7101
         const val ACTION_START = "com.clickgotaxi.app.ACTION_START_AVAILABILITY"
         const val ACTION_STOP = "com.clickgotaxi.app.ACTION_STOP_AVAILABILITY"
+        const val ACTION_HEARTBEAT_TICK = "com.clickgotaxi.app.ACTION_HEARTBEAT_TICK"
+        const val ACTION_ALARM_TICK = "com.clickgotaxi.app.ACTION_ALARM_TICK"
         const val EXTRA_DRIVER_PHONE = "driver_phone"
+
+        private const val ALARM_REQUEST_CODE = 7102
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
-        private const val WAKELOCK_TIMEOUT_MS = 90_000L
+        private const val BACKUP_ALARM_INTERVAL_MS = 65_000L
+        private const val TICK_STALE_THRESHOLD_MS = 50_000L
+        private const val MIN_CYCLE_DELAY_MS = 5_000L
+        private const val NETWORK_CALL_TIMEOUT_MS = 25_000L
+        private const val TASK_REMOVED_RESTART_DELAY_MS = 2_000L
+        private const val DESTROY_RESTART_DELAY_MS = 5_000L
 
         private val _heartbeatRunning = MutableStateFlow(false)
         val heartbeatRunning: StateFlow<Boolean> = _heartbeatRunning.asStateFlow()
@@ -243,7 +330,7 @@ class DriverAvailabilityService : Service() {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Notificación permanente mientras el conductor está disponible"
                     setShowBadge(false)
@@ -255,16 +342,90 @@ class DriverAvailabilityService : Service() {
             }
         }
 
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            return pm.isIgnoringBatteryOptimizations(context.packageName)
+        }
+
+        fun requestIgnoreBatteryOptimizations(context: Context) {
+            if (isIgnoringBatteryOptimizations(context)) return
+            val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            try {
+                context.startActivity(directIntent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        if (context !is android.app.Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    context.startActivity(fallback)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        fun scheduleWakeupAlarm(context: Context, driverPhone: String, delayMs: Long) {
+            val appContext = context.applicationContext
+            val cleanTel = driverPhone.filter { it.isDigit() }
+            if (cleanTel.isEmpty()) return
+
+            val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(appContext, DriverServiceRestartReceiver::class.java).apply {
+                action = ACTION_ALARM_TICK
+                putExtra(EXTRA_DRIVER_PHONE, cleanTel)
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                ALARM_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1_000L)
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            } catch (_: Exception) {
+            }
+        }
+
+        fun cancelWakeupAlarm(context: Context) {
+            val appContext = context.applicationContext
+            val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(appContext, DriverServiceRestartReceiver::class.java).apply {
+                action = ACTION_ALARM_TICK
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                ALARM_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            try {
+                am.cancel(pendingIntent)
+                pendingIntent.cancel()
+            } catch (_: Exception) {
+            }
+        }
+
         fun start(context: Context, driverPhone: String) {
             val cleanTel = driverPhone.filter { it.isDigit() }
             if (cleanTel.isEmpty()) return
             val appContext = context.applicationContext
-            SessionManager(appContext).setDriverOnlinePreference(true)
+            SessionManager(appContext).setDriverAvailabilityActive(cleanTel)
+            scheduleWakeupAlarm(appContext, cleanTel, BACKUP_ALARM_INTERVAL_MS)
             val intent = Intent(appContext, DriverAvailabilityService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_DRIVER_PHONE, cleanTel)
             }
-            ContextCompat.startForegroundService(appContext, intent)
+            try {
+                ContextCompat.startForegroundService(appContext, intent)
+            } catch (_: Exception) {
+            }
         }
 
         fun stop(context: Context, driverPhone: String? = null) {
@@ -273,11 +434,12 @@ class DriverAvailabilityService : Service() {
             val cleanTel = (
                 driverPhone
                     ?: _activeDriverPhone.value
-                    ?: sessionManager.getDriverSession()?.telefono
+                    ?: sessionManager.getDriverAvailabilityPhone()
                 )?.filter { it.isDigit() }.orEmpty()
 
             val generation = stateGeneration.incrementAndGet()
-            sessionManager.setDriverOnlinePreference(false)
+            sessionManager.clearDriverAvailabilityActive()
+            cancelWakeupAlarm(appContext)
             _heartbeatRunning.value = false
             _enServicioSynced.value = false
             _activeDriverPhone.value = null

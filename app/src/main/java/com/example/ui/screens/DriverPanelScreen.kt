@@ -69,6 +69,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DailyReport
 import com.example.data.DriverSession
@@ -125,6 +130,10 @@ fun DriverPanelScreen(
     var driverEnServicio by remember { mutableStateOf(false) }
     val heartbeatRunning by DriverAvailabilityService.heartbeatRunning.collectAsStateWithLifecycle()
     val enServicioSynced by DriverAvailabilityService.enServicioSynced.collectAsStateWithLifecycle()
+    var batteryExempt by remember {
+        mutableStateOf(DriverAvailabilityService.isIgnoringBatteryOptimizations(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var todayEarnings by remember { mutableDoubleStateOf(0.0) }
     var blockedPassengers by remember { mutableStateOf<Set<String>>(emptySet()) }
     var globalNotice by remember { mutableStateOf<GlobalNotice?>(null) }
@@ -159,15 +168,32 @@ fun DriverPanelScreen(
     ) { granted ->
         if (granted) {
             registerFcmToken()
+            if (isOnline && adminEstado == "activo") {
+                DriverAvailabilityService.start(context, session.telefono)
+            }
         } else {
             notifStatusOk = false
-            notifStatusText = "Permiso de notificaciones denegado. Toca Activar Avisos."
+            notifStatusText = "Permiso de notificaciones denegado. Toca ACTIVAR para ver el estado disponible."
         }
+    }
+
+    DisposableEffect(lifecycleOwner, isOnline, adminEstado, session.telefono) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryExempt = DriverAvailabilityService.isIgnoringBatteryOptimizations(context)
+                if (isOnline && adminEstado == "activo") {
+                    DriverAvailabilityService.start(context, session.telefono)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Request notification permission & save native FCM token when driver enters panel
     LaunchedEffect(session.telefono) {
         TripNotificationHelper.ensureNotificationChannel(context)
+        DriverAvailabilityService.ensureChannel(context)
         if (TripNotificationHelper.hasNotificationPermission(context)) {
             registerFcmToken()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -199,7 +225,7 @@ fun DriverPanelScreen(
                     val shouldBeOnline = drv.enServicio || sessionManager.isDriverOnlinePreference()
                     isOnline = shouldBeOnline
                     if (shouldBeOnline) {
-                        sessionManager.setDriverOnlinePreference(true)
+                        sessionManager.setDriverAvailabilityActive(session.telefono)
                         DriverAvailabilityService.start(context, session.telefono)
                     }
                 } else {
@@ -403,6 +429,42 @@ fun DriverPanelScreen(
                     }
                 }
 
+                // Battery Optimization Exemption Banner (needed so Doze does not stop the 60s heartbeat)
+                AnimatedVisibility(visible = !batteryExempt) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ElevatedSurface,
+                        border = BorderStroke(1.dp, TaxiGold.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryAlert,
+                                contentDescription = null,
+                                tint = TaxiGold
+                            )
+                            Text(
+                                text = "Permite uso de batería sin restricciones para seguir visible con pantalla apagada.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    DriverAvailabilityService.requestIgnoreBatteryOptimizations(context)
+                                },
+                                modifier = Modifier.testTag("driver_battery_exempt_btn")
+                            ) {
+                                Text("PERMITIR", color = TaxiGold, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // Visibility indicator & DISPONIBLE / NO DISPONIBLE toggle
                 val restricted = adminEstado != "activo"
                 val hasEnServicioTrue = enServicioSynced || (isOnline && driverEnServicio)
@@ -449,13 +511,20 @@ fun DriverPanelScreen(
                             return@Button
                         }
                         if (!isOnline) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !TripNotificationHelper.hasNotificationPermission(context)
+                            ) {
+                                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                             isOnline = true
-                            sessionManager.setDriverOnlinePreference(true)
+                            sessionManager.setDriverAvailabilityActive(session.telefono)
                             DriverAvailabilityService.start(context, session.telefono)
+                            if (!DriverAvailabilityService.isIgnoringBatteryOptimizations(context)) {
+                                DriverAvailabilityService.requestIgnoreBatteryOptimizations(context)
+                            }
                         } else {
                             isOnline = false
                             driverEnServicio = false
-                            sessionManager.setDriverOnlinePreference(false)
                             DriverAvailabilityService.stop(context, session.telefono)
                         }
                     },
